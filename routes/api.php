@@ -40,6 +40,11 @@ Route::get('/public/attendance/{token}/seating', [AttendanceShareController::cla
     ->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
     ->middleware('throttle:public-attendance-view')
     ->where('token', '[A-Za-z0-9_-]{40,100}');
+Route::get('/public/attendance/{token}/registrations/{registrationKey}/answers', [AttendanceShareController::class, 'answers'])
+    ->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
+    ->middleware('throttle:public-attendance-view')
+    ->where('token', '[A-Za-z0-9_-]{40,100}')
+    ->where('registrationKey', '[A-Za-z0-9_-]{40,1000}');
 
 Route::get('/voting/{subject:slug}', [PublicVotingController::class, 'show'])
     ->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)

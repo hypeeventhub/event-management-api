@@ -8,7 +8,9 @@ use App\Models\EventSeatAssignment;
 use App\Models\Registration;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class AttendanceShareController extends Controller
 {
@@ -68,14 +70,27 @@ class AttendanceShareController extends Controller
 
         $filters = $request->validate([
             'search' => ['sometimes', 'string', 'max:120'],
+            'check_in' => ['sometimes', Rule::in(['all', 'checked_in', 'not_checked_in'])],
+            'sort' => ['sometimes', Rule::in(['newest_registered', 'oldest_registered', 'name_az', 'name_za'])],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
 
-        $query = $event->registrations()
+        $sort = $filters['sort'] ?? 'newest_registered';
+        $query = $event->registrations();
+        if (in_array($sort, ['name_az', 'name_za'], true)) {
+            $query->leftJoin('attendees as share_attendees', 'registrations.attendee_id', '=', 'share_attendees.id')
+                ->select('registrations.*');
+        }
+
+        $query
             ->with(['attendee:id,first_name,last_name'])
             ->withExists(['checkIns as checked_in' => fn ($checkIns) => $checkIns->where('result', 'accepted')])
             ->when($event->seating_enabled, fn ($registrations) => $registrations->with('seatAssignment:id,registration_id,table_number,seat_number'))
+            ->when(($filters['check_in'] ?? 'all') === 'checked_in', fn ($registrations) => $registrations
+                ->whereHas('checkIns', fn ($checkIns) => $checkIns->where('result', 'accepted')))
+            ->when(($filters['check_in'] ?? 'all') === 'not_checked_in', fn ($registrations) => $registrations
+                ->whereDoesntHave('checkIns', fn ($checkIns) => $checkIns->where('result', 'accepted')))
             ->when(! empty($filters['search']), function ($registrations) use ($filters): void {
                 $terms = preg_split('/\s+/', trim($filters['search']), -1, PREG_SPLIT_NO_EMPTY);
 
@@ -84,13 +99,20 @@ class AttendanceShareController extends Controller
                         ->where('first_name', 'like', "%{$term}%")
                         ->orWhere('last_name', 'like', "%{$term}%"));
                 }
-            })
-            ->orderByDesc('registered_at')->orderByDesc('id');
+            });
+
+        match ($sort) {
+            'oldest_registered' => $query->orderBy('registrations.registered_at')->orderBy('registrations.id'),
+            'name_az' => $query->orderBy('share_attendees.first_name')->orderBy('share_attendees.last_name')->orderBy('registrations.id'),
+            'name_za' => $query->orderByDesc('share_attendees.first_name')->orderByDesc('share_attendees.last_name')->orderByDesc('registrations.id'),
+            default => $query->orderByDesc('registrations.registered_at')->orderByDesc('registrations.id'),
+        };
 
         $registrations = $query->paginate((int) ($filters['per_page'] ?? 50));
         $rows = $registrations->getCollection()->map(function (Registration $registration) use ($event): array {
             $attendee = $registration->attendee;
             $row = [
+                'form_key' => $this->registrationKey((int) $registration->id),
                 'name' => trim(($attendee?->first_name ?? '').' '.($attendee?->last_name ?? '')),
                 'status' => $registration->status,
                 'checked_in' => (bool) $registration->checked_in,
@@ -119,6 +141,43 @@ class AttendanceShareController extends Controller
                 'seats_per_table' => $event->seating_enabled ? $event->seats_per_table : null,
             ],
         ])->withHeaders($this->privateHeaders());
+    }
+
+    public function answers(string $token, string $registrationKey): JsonResponse
+    {
+        $shareLink = $this->findShareLink($token);
+        $event = $shareLink?->event;
+        $registrationId = $this->registrationIdFromKey($registrationKey);
+        if (! $event || $registrationId === null) {
+            return $this->notFound();
+        }
+
+        $registration = $event->registrations()
+            ->whereKey($registrationId)
+            ->with(['attendee:id,first_name,last_name', 'answers.field.options'])
+            ->first();
+        if (! $registration) {
+            return $this->notFound();
+        }
+
+        $answers = $registration->answers
+            ->filter(fn ($answer): bool => $answer->field && $answer->field->system_key === null)
+            ->sortBy(fn ($answer): int => (int) $answer->field->position)
+            ->values()
+            ->map(fn ($answer): array => [
+                'label' => $answer->field->label,
+                'description' => $answer->field->description,
+                'required' => (bool) $answer->field->is_required,
+                'answer' => $answer->answer,
+                'options' => $answer->field->options
+                    ->map(fn ($option): array => ['value' => $option->value, 'label' => $option->label])
+                    ->values(),
+            ]);
+
+        return response()->json(['data' => [
+            'name' => trim(($registration->attendee?->first_name ?? '').' '.($registration->attendee?->last_name ?? '')),
+            'answers' => $answers,
+        ]])->withHeaders($this->privateHeaders());
     }
 
     public function seating(Request $request, string $token): JsonResponse
@@ -168,6 +227,29 @@ class AttendanceShareController extends Controller
             ->whereNull('revoked_at')
             ->with('event')
             ->first();
+    }
+
+    private function registrationKey(int $registrationId): string
+    {
+        return rtrim(strtr(base64_encode(Crypt::encryptString((string) $registrationId)), '+/', '-_'), '=');
+    }
+
+    private function registrationIdFromKey(string $registrationKey): ?int
+    {
+        $encoded = strtr($registrationKey, '-_', '+/');
+        $encoded .= str_repeat('=', (4 - strlen($encoded) % 4) % 4);
+        $encrypted = base64_decode($encoded, true);
+        if ($encrypted === false) {
+            return null;
+        }
+
+        try {
+            $registrationId = Crypt::decryptString($encrypted);
+
+            return ctype_digit($registrationId) ? (int) $registrationId : null;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     private function owner(Request $request, Event $event): void
