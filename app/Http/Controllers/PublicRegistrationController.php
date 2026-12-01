@@ -7,6 +7,7 @@ use App\Mail\RegistrationConfirmation;
 use App\Models\Attendee;
 use App\Models\Event;
 use App\Models\Registration;
+use App\Support\RegistrationIdentity;
 use App\Support\RegistrationQrPassImage;
 use App\Support\RegistrationQrPassPdf;
 use Illuminate\Http\JsonResponse;
@@ -129,12 +130,11 @@ class PublicRegistrationController extends Controller
                 ['email_normalized' => $email],
                 ['email' => $email, 'first_name' => $firstName, 'last_name' => $lastName],
             );
-            $attendee = Attendee::query()
-                ->whereKey($attendee->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+            if (! $attendee->wasRecentlyCreated) {
+                $attendee = Attendee::query()->lockForUpdate()->findOrFail($attendee->id);
+            }
 
-            if ($this->hasDuplicateGroupEventRegistration($lockedEvent, $attendee, $firstName, $lastName)) {
+            if (RegistrationIdentity::hasDuplicateGroupRegistration($lockedEvent, $attendee, $firstName, $lastName, forUpdate: true)) {
                 throw ValidationException::withMessages([
                     'email' => 'This attendee is already registered for another event in this group.',
                 ]);
@@ -147,7 +147,7 @@ class PublicRegistrationController extends Controller
             $registration = $lockedEvent->registrations()->create([
                 'registration_form_id' => $form->id,
                 'attendee_id' => $attendee->id,
-                'registration_code' => $this->uniqueRegistrationCode(),
+                'registration_code' => RegistrationIdentity::uniqueRegistrationCode(),
                 'status' => 'confirmed',
                 'source' => 'public_form',
                 'qr_token_hash' => hash('sha256', Str::random(64)),
@@ -163,7 +163,7 @@ class PublicRegistrationController extends Controller
             }
 
             return $registration;
-        });
+        }, attempts: 5);
 
         $registration->load(['attendee', 'event', 'answers.field']);
         event(new AttendeeRegistered($registration));
@@ -184,48 +184,5 @@ class PublicRegistrationController extends Controller
         return response()->json([
             'email' => $registration->attendee->email,
         ], 200);
-    }
-
-    private function hasDuplicateGroupEventRegistration(
-        Event $event,
-        Attendee $attendee,
-        string $firstName,
-        string $lastName,
-    ): bool {
-        $groupEventCode = trim((string) $event->group_event_code);
-        if ($groupEventCode === '') {
-            return false;
-        }
-
-        $normalizedFirstName = Str::lower(trim($firstName));
-        $normalizedLastName = Str::lower(trim($lastName));
-
-        return $attendee->registrations()
-            ->where('status', 'confirmed')
-            ->where('event_id', '!=', $event->id)
-            ->whereHas('event', fn ($query) => $query->where('group_event_code', $groupEventCode))
-            ->with('answers.field')
-            ->get()
-            ->contains(function (Registration $registration) use ($attendee, $normalizedFirstName, $normalizedLastName): bool {
-                $firstNameAnswer = $registration->answers
-                    ->first(fn ($answer): bool => $answer->field?->system_key === 'first_name')?->answer;
-                $lastNameAnswer = $registration->answers
-                    ->first(fn ($answer): bool => $answer->field?->system_key === 'last_name')?->answer;
-
-                $registeredFirstName = is_string($firstNameAnswer) ? $firstNameAnswer : $attendee->first_name;
-                $registeredLastName = is_string($lastNameAnswer) ? $lastNameAnswer : $attendee->last_name;
-
-                return Str::lower(trim($registeredFirstName)) === $normalizedFirstName
-                    && Str::lower(trim($registeredLastName)) === $normalizedLastName;
-            });
-    }
-
-    private function uniqueRegistrationCode(): string
-    {
-        do {
-            $code = 'REG-'.Str::upper(Str::random(10));
-        } while (Registration::where('registration_code', $code)->exists());
-
-        return $code;
     }
 }

@@ -4,6 +4,7 @@ use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\AttendeeDuplicateController;
 use App\Http\Controllers\AttendanceShareController;
 use App\Http\Controllers\EventController;
+use App\Http\Controllers\EventRegistrationImportController;
 use App\Http\Controllers\EventSeatingController;
 use App\Http\Controllers\NominationController;
 use App\Http\Controllers\NominationTopicController;
@@ -135,6 +136,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::match(['put', 'patch'], '/events/{event:slug}', [EventController::class, 'update']);
         Route::patch('/events/{event:slug}/registration', [EventController::class, 'updateRegistrationAvailability']);
         Route::get('/events/{event:slug}/registrations', [EventController::class, 'registrations']);
+        Route::post('/events/{event:slug}/registrations/import/preview', [EventRegistrationImportController::class, 'preview']);
+        Route::post('/events/{event:slug}/registrations/import', [EventRegistrationImportController::class, 'store']);
         Route::get('/events/{event:slug}/seating', [EventSeatingController::class, 'show']);
         Route::patch('/events/{event:slug}/registrations/{registrationId}/seat', [EventSeatingController::class, 'assign']);
         Route::delete('/events/{event:slug}/registrations/{registrationId}/seat', [EventSeatingController::class, 'unassign']);
