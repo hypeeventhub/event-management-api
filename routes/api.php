@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\AttendeeDuplicateController;
+use App\Http\Controllers\AttendanceShareController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\EventSeatingController;
 use App\Http\Controllers\NominationController;
@@ -30,6 +31,15 @@ Route::prefix('registration/events')->group(function () {
 Route::get('/registrations/{registration}/qr-download', [PublicRegistrationController::class, 'downloadQr'])
     ->middleware('signed')
     ->name('registrations.qr-download');
+
+Route::get('/public/attendance/{token}', [AttendanceShareController::class, 'showPublic'])
+    ->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
+    ->middleware('throttle:public-attendance-view')
+    ->where('token', '[A-Za-z0-9_-]{40,100}');
+Route::get('/public/attendance/{token}/seating', [AttendanceShareController::class, 'seating'])
+    ->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
+    ->middleware('throttle:public-attendance-view')
+    ->where('token', '[A-Za-z0-9_-]{40,100}');
 
 Route::get('/voting/{subject:slug}', [PublicVotingController::class, 'show'])
     ->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
@@ -125,6 +135,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/events/{event:slug}/registrations/{registrationId}/seat', [EventSeatingController::class, 'unassign']);
         Route::patch('/events/{event:slug}/registrations/{registrationId}/answers', [EventController::class, 'updateRegistrationAnswers']);
         Route::get('/events/{event:slug}/registrations/export', [EventController::class, 'registrationExport']);
+        Route::get('/events/{event:slug}/attendance-share-link', [AttendanceShareController::class, 'status']);
+        Route::post('/events/{event:slug}/attendance-share-link', [AttendanceShareController::class, 'create']);
+        Route::delete('/events/{event:slug}/attendance-share-link', [AttendanceShareController::class, 'revoke']);
         Route::get('/events/{event:slug}/invitations', [EventController::class, 'invitations']);
         Route::post('/events/{event:slug}/invitations', [EventController::class, 'sendInvitation']);
     });

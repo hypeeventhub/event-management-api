@@ -74,6 +74,12 @@ class AppServiceProvider extends ServiceProvider
             ]));
         });
 
+        RateLimiter::for('public-attendance-view', function (Request $request): Limit {
+            return Limit::perMinute(120)->by($this->votingThrottleKey([
+                'public-attendance-view', $request->ip(),
+            ]));
+        });
+
         RateLimiter::for('public-nomination-submission', function (Request $request): Limit {
             return Limit::perMinute(120)->by($this->votingThrottleKey([
                 'nomination-submit', $this->votingSubjectSlug($request), $request->ip(),

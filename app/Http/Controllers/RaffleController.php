@@ -14,7 +14,7 @@ class RaffleController extends Controller
 {
     public const PENDING_MINUTES = 10;
 
-    private const THEMES = ['purple', 'violet', 'indigo', 'blue', 'teal', 'green', 'amber', 'orange', 'rose', 'pink'];
+    private const THEMES = ['purple', 'violet', 'indigo', 'blue', 'bright-blue', 'teal', 'green', 'amber', 'orange', 'rose', 'pink'];
 
     public function show(Request $request, Event $event): JsonResponse
     {

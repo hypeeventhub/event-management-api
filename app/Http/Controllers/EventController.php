@@ -513,8 +513,15 @@ class EventController extends Controller
                 'result' => $duplicate ? 'duplicate' : 'accepted',
             ]);
 
+            $relations = ['registration.attendee'];
+            if ($event->seating_enabled) {
+                $relations[] = 'registration.seatAssignment';
+            }
+            $checkIn->load($relations);
+
             return response()->json([
-                'data' => $checkIn->load('registration.attendee'),
+                'data' => $checkIn,
+                'seating_enabled' => (bool) $event->seating_enabled,
                 'message' => $duplicate ? 'Attendee was already checked in.' : 'Check-in accepted.',
             ], $duplicate ? 409 : 201);
         });

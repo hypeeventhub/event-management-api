@@ -72,6 +72,11 @@ class Event extends Model
         return $this->hasMany(Registration::class);
     }
 
+    public function attendanceShareLink(): HasOne
+    {
+        return $this->hasOne(EventAttendanceShareLink::class);
+    }
+
     public function seatAssignments(): HasMany
     {
         return $this->hasMany(EventSeatAssignment::class);
