@@ -150,6 +150,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::patch('/events/{event:slug}/registrations/{registrationId}/seat', [EventSeatingController::class, 'assign']);
         Route::delete('/events/{event:slug}/registrations/{registrationId}/seat', [EventSeatingController::class, 'unassign']);
         Route::patch('/events/{event:slug}/registrations/{registrationId}/answers', [EventController::class, 'updateRegistrationAnswers']);
+        Route::delete('/events/{event:slug}/registrations/{registrationId}', [EventController::class, 'destroyRegistration'])->whereNumber('registrationId');
         Route::post('/events/{event:slug}/registrations/{registrationId}/resend-confirmation', [EventRegistrationEmailController::class, 'resendConfirmation'])->whereNumber('registrationId');
         Route::get('/events/{event:slug}/registrations/export', [EventController::class, 'registrationExport']);
         Route::get('/events/{event:slug}/attendance-share-link', [AttendanceShareController::class, 'status']);

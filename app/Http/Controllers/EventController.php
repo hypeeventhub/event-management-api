@@ -303,6 +303,25 @@ class EventController extends Controller
         ]);
     }
 
+    public function destroyRegistration(Request $request, Event $event, int $registrationId): JsonResponse
+    {
+        $this->ensureOwner($request, $event);
+
+        DB::transaction(function () use ($event, $registrationId): void {
+            $registration = $event->registrations()
+                ->lockForUpdate()
+                ->findOrFail($registrationId);
+
+            // Foreign-key cascades remove only data tied to this event registration.
+            // The attendee profile stays available for any other event registrations.
+            $registration->delete();
+        });
+
+        return response()->json([
+            'message' => 'The attendee registration was removed from this event.',
+        ]);
+    }
+
     public function updateRegistrationAnswers(Request $request, Event $event, int $registrationId): JsonResponse
     {
         $this->ensureOwner($request, $event);
