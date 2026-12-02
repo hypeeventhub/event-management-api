@@ -3,6 +3,7 @@
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\AttendeeDuplicateController;
 use App\Http\Controllers\AttendanceShareController;
+use App\Http\Controllers\AdminEmailLogController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\EventRegistrationEmailController;
 use App\Http\Controllers\EventRegistrationImportController;
@@ -16,12 +17,17 @@ use App\Http\Controllers\PublicRegistrationController;
 use App\Http\Controllers\PublicTopicSubmissionController;
 use App\Http\Controllers\PublicVotingController;
 use App\Http\Controllers\RaffleController;
+use App\Http\Controllers\ResendWebhookController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VotingResultController;
 use App\Http\Controllers\VotingSubjectController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
+
+Route::post('/webhooks/resend', ResendWebhookController::class)
+    ->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
+    ->middleware('throttle:300,1');
 
 Route::post('/login', [AuthenticatedSessionController::class, 'store'])
     ->middleware('guest');
@@ -102,6 +108,7 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     Route::middleware('role:Admin')->group(function () {
+        Route::get('/email-logs', [AdminEmailLogController::class, 'index']);
         Route::apiResource('users', UserController::class)->except(['show']);
         Route::get('/events', [EventController::class, 'index']);
         Route::get('/events/history', [EventController::class, 'history']);

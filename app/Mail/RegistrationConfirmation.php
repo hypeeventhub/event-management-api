@@ -2,6 +2,7 @@
 
 namespace App\Mail;
 
+use App\Mail\Concerns\TracksOutboundEmail;
 use App\Models\Registration;
 use App\Support\RegistrationQrPassImage;
 use Illuminate\Bus\Queueable;
@@ -14,6 +15,7 @@ use Illuminate\Support\Facades\URL;
 
 class RegistrationConfirmation extends Mailable implements ShouldQueue
 {
+    use TracksOutboundEmail;
     use Queueable, SerializesModels;
 
     private ?string $qrPngCache = null;

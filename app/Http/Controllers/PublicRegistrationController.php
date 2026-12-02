@@ -10,6 +10,7 @@ use App\Models\Registration;
 use App\Support\RegistrationIdentity;
 use App\Support\RegistrationQrPassImage;
 use App\Support\RegistrationQrPassPdf;
+use App\Services\OutboundEmailLogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -170,10 +171,22 @@ class PublicRegistrationController extends Controller
         $emailSendingDisabledForStaging = app()->environment('staging');
 
         if (! $emailSendingDisabledForStaging) {
+            $emailLog = null;
             try {
-                Mail::to($registration->attendee->email)
-                    ->queue(new RegistrationConfirmation($registration));
+                $recipient = $registration->attendee->email;
+                $mailable = new RegistrationConfirmation($registration);
+                $emailLogs = app(OutboundEmailLogService::class);
+                $emailLog = $emailLogs->createQueued(
+                    $mailable,
+                    $recipient,
+                    'Your QR pass: '.$registration->event->title,
+                    'registration_confirmation',
+                    $registration->event_id,
+                );
+
+                Mail::to($recipient)->queue($mailable);
             } catch (\Throwable $exception) {
+                app(OutboundEmailLogService::class)->markFailed($emailLog);
                 Log::warning('Registration QR email could not be queued.', [
                     'registration_id' => $registration->id,
                     'exception' => $exception::class,

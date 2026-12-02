@@ -9,6 +9,7 @@ use App\Models\Event;
 use App\Models\Registration;
 use App\Models\RegistrationForm;
 use App\Models\VotingVote;
+use App\Services\OutboundEmailLogService;
 use Endroid\QrCode\Builder\Builder;
 use Endroid\QrCode\Encoding\Encoding;
 use Endroid\QrCode\ErrorCorrectionLevel;
@@ -445,11 +446,23 @@ class EventController extends Controller
                 'status' => 'failed',
             ]);
 
+            $emailLog = null;
             try {
-                Mail::to($email)->send(new EventInvitation($event, $registrationUrl, $qrPng));
+                $mailable = new EventInvitation($event, $registrationUrl, $qrPng);
+                $emailLogs = app(OutboundEmailLogService::class);
+                $emailLog = $emailLogs->createQueued(
+                    $mailable,
+                    $email,
+                    'Invitation: '.$event->title,
+                    'event_invitation',
+                    $event->id,
+                );
+
+                Mail::to($email)->send($mailable);
 
                 $invitation->update(['status' => 'sent']);
             } catch (\Throwable) {
+                app(OutboundEmailLogService::class)->markFailed($emailLog);
                 // The audit log intentionally stores only the delivery status.
             }
 

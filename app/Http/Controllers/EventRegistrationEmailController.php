@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Mail\RegistrationConfirmation;
 use App\Models\Event;
+use App\Services\OutboundEmailLogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -40,9 +41,21 @@ class EventRegistrationEmailController extends Controller
 
         $registration->setRelation('event', $event);
 
+        $emailLog = null;
         try {
-            Mail::to($recipient)->queue(new RegistrationConfirmation($registration));
+            $mailable = new RegistrationConfirmation($registration);
+            $emailLogs = app(OutboundEmailLogService::class);
+            $emailLog = $emailLogs->createQueued(
+                $mailable,
+                $recipient,
+                'Your QR pass: '.$event->title,
+                'registration_confirmation',
+                $event->id,
+            );
+
+            Mail::to($recipient)->queue($mailable);
         } catch (Throwable $exception) {
+            app(OutboundEmailLogService::class)->markFailed($emailLog);
             Log::warning('Registration QR email resend could not be queued.', [
                 'registration_id' => $registration->id,
                 'exception' => $exception::class,

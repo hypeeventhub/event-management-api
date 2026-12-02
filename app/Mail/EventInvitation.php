@@ -2,6 +2,7 @@
 
 namespace App\Mail;
 
+use App\Mail\Concerns\TracksOutboundEmail;
 use App\Models\Event;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
@@ -11,6 +12,7 @@ use Illuminate\Queue\SerializesModels;
 
 class EventInvitation extends Mailable
 {
+    use TracksOutboundEmail;
     use Queueable, SerializesModels;
 
     public function __construct(

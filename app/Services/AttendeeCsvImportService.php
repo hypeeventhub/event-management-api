@@ -285,10 +285,22 @@ class AttendeeCsvImportService
                 continue;
             }
 
+            $emailLog = null;
             try {
-                Mail::to($recipient)->queue(new RegistrationConfirmation($registration));
+                $mailable = new RegistrationConfirmation($registration);
+                $emailLogs = app(OutboundEmailLogService::class);
+                $emailLog = $emailLogs->createQueued(
+                    $mailable,
+                    $recipient,
+                    'Your QR pass: '.$registration->event->title,
+                    'registration_confirmation',
+                    $registration->event_id,
+                );
+
+                Mail::to($recipient)->queue($mailable);
                 $summary['queued']++;
             } catch (Throwable $exception) {
+                app(OutboundEmailLogService::class)->markFailed($emailLog);
                 $summary['failed']++;
                 Log::warning('Imported attendee QR email could not be queued.', ['exception' => $exception::class]);
             }
