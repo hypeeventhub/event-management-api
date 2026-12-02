@@ -2,6 +2,8 @@
 
 > **For agentic execution:** implement this plan in order. Keep the Resend API key and webhook secret on the Laravel server only. Do not store message bodies or QR credentials. Do not add or run automated tests unless requested.
 
+> **Architecture update (2026-12-02):** The user later chose live reads from Resend's List Sent Emails API and explicitly rejected the import/backfill method for the Email Logs page. This supersedes the local-database read path below: Laravel now proxies the Resend list API, applies the app-only filters, and the page refreshes every 15 seconds. The backfill command/webhook are not required to display logs.
+
 **Goal:** Deliver an Admin-only email activity page for Hype Event Hub messages sent through Resend, with recipient/date/status filters and accurate status updates from signed Resend webhooks.
 
 **Architecture:** Create a local metadata log before each app email is queued or sent. Associate the local row with Resend's message ID after Laravel's `MessageSent` event, and update delivery status from signature-verified webhook events. Use the existing Resend PHP SDK for the paginated historical backfill and webhook signature verifier. Add a role-protected paginated API and a responsive Next.js page that reads only the local database.

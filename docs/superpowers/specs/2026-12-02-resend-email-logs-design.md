@@ -4,6 +4,10 @@
 
 Draft for review.
 
+## Implementation direction update (2026-12-02)
+
+The later user direction selects **live Resend API reads**, not the earlier local-database/backfill design as the Email Logs page's source. The Admin endpoint proxies Resend's List Sent Emails API using the server-side API key, applies app-only sender/subject and UI filters, and returns cursor-paginated metadata. The page refreshes this endpoint every 15 seconds while open. Do not require `resend:backfill-email-logs`, a database import, or webhooks for the page to display the current Resend list. Local audit tables and signed webhooks may remain for separate reconciliation, but they are not the live page data source.
+
 ## Intent
 
 Give Hype Event Hub admins one place to search email activity for messages sent by the application through Resend. The page should match the supplied filter-bar reference: recipient search, a date-range selector defaulting to **Last 15 days**, and a status selector defaulting to **All Statuses**.
@@ -29,9 +33,9 @@ The log covers Hype Event Hub emails sent through Resend, including registration
 
 ## Approaches
 
-1. **Local app log with Resend backfill and webhook updates (selected):** import the app's identifiable historical Resend metadata, record new application messages locally, and update their statuses from verified Resend webhooks. Search and filters query the local database.
-2. **Call Resend for every page/search request:** this exposes provider credentials to a server integration on each request, makes search slow, and requires walking Resend's cursor pages because its sent-email list supports cursor pagination rather than recipient/date/status filters.
-3. **Local send records only:** this misses provider delivery outcomes and cannot backfill prior messages.
+1. **Live Resend API read (selected):** the Admin endpoint calls Resend's List Sent Emails API on each page request, keeps the API key on Laravel, filters the response to Hype Event Hub sender/subject patterns, and uses Resend cursor pagination. The page refreshes every 15 seconds while open.
+2. **Database snapshot/backfill:** useful for local reporting, but it is not the selected source for the Email Logs page and must not be required to make current Resend messages appear.
+3. **Webhook-only display:** can update event state quickly but is not the selected list source; signed webhooks remain optional for maintaining the separate local audit tables.
 
 ## UX and behavior
 
@@ -40,58 +44,52 @@ The log covers Hype Event Hub emails sent through Resend, including registration
    - Search input for a recipient email.
    - Date range selector, default **Last 15 days**. Include useful presets and an all-time option.
    - Status selector, default **All Statuses**.
-3. Show newest activity first. Paginate server-side so large log histories stay responsive. Reset to page one when a search/filter changes.
+3. Show newest activity first. Use Resend's cursor pagination and reset to the first cursor when a search/filter changes. The Resend API does not provide a total count.
 4. Show clear loading, empty, and error states. Keep the layout responsive and consistent with the current orange/cream dashboard.
-5. Display known statuses using readable labels: Queued, Sent, Delivered, Delayed, Bounced, Complained, Opened, Clicked, Suppressed, and Failed. Unknown provider events remain visible as a safe fallback rather than breaking the log.
+5. Display known Resend statuses using readable labels: Sent, Delivered, Delayed, Bounced, Complained, Opened, Clicked, Suppressed, and Failed. The sent-email list does not represent emails that are still queued.
 6. A **Delivered** status means the recipient mail server accepted the message; it does not promise placement in the inbox.
 
 ## Data and API design
 
-- Add a unified `outbound_email_logs` table. One row represents one application email to one recipient and stores a local tracking ID, nullable Resend email ID, nullable event ID, recipient, subject, type, current status, queued/sent/last-event timestamps, and standard timestamps. Add indexes for the Resend ID, recipient/date search, event, and status/date filters.
-- Add a small `resend_webhook_events` table with a unique provider event ID, Resend email ID, nullable email-log reference, event type, and occurrence time. Store only these fields for deduplication/reconciliation; do not persist the full webhook payload.
-- Keep the existing `email_invitations` table and per-event invitation history intact. New invitation sends also create a unified email-log row.
-- Create a server-side paginated Admin endpoint accepting `search`, `period`, `status`, and `page` parameters. The endpoint reads only the local log table and requires the existing authenticated Admin role.
-- Use Laravel's existing `RESEND_API_KEY` configuration for a resumable, idempotent Artisan backfill command. Follow Resend's cursor pagination and upsert by provider email ID. Import only messages matching the exact configured Hype Event Hub sender and known app mail subject patterns (registration confirmation, event invitation, and password reset notification); do not import every message in a shared Resend account. If another application shares the same sender and uses one of those exact subjects, Resend's list metadata cannot prove which app sent it, so historical app-only classification is best-effort; skip any record that cannot be confidently classified. New sends are captured from Laravel's Resend sent-message event and associated by Resend ID.
-- Backfilled rows get available provider metadata and `last_event` status. New locally recorded rows also retain their app email type and event association.
-- Before queueing/sending an app email, create the local row with `queued` status and attach its local tracking ID to the mailable. If queue dispatch itself throws, immediately mark that row `failed`. Laravel's `MessageSent` event reads the Resend transport's `X-Resend-Email-ID` header and marks the row `sent`. Synchronous send failures and exhausted queue failures mark the row `failed` without recording the message body or raw exception text.
-- Add a public Resend webhook endpoint outside Sanctum authentication. Verify the signature against the raw request body using `RESEND_WEBHOOK_SECRET`, reject invalid signatures, deduplicate by Resend's event ID, and update the matching row by Resend email ID. For a known Hype subject, retain a verified unmatched event for race-safe reconciliation; for other subjects, retain an event only if its Resend ID already matches a locally recorded Hype email. Subscribe to the email lifecycle events supported by Resend, including sent, delivered, delayed, bounced, complained, opened, clicked, failed, and suppressed.
-- Add `RESEND_WEBHOOK_SECRET` to deployment configuration instructions. The existing API key remains server-side and is never returned to the browser.
+- Keep `RESEND_API_KEY` in Laravel's existing server-only configuration. The browser calls only `GET /api/email-logs`; Laravel calls Resend's `emails->list()` API and never returns credentials.
+- The endpoint accepts recipient `search`, `period`, `status`, and an opaque Resend `after` cursor. Resend supplies up to 100 items per page and no total count. Laravel scans provider pages as needed to fill a 25-row filtered page, stopping at a date boundary or a safe per-request scan cap.
+- Keep the app-only scope: exact configured `MAIL_FROM_ADDRESS`, one recipient, and recognized Hype Event Hub subjects (registration QR, event invitation, and password reset). Do not return unrelated messages from the Resend account.
+- Apply recipient/date/status filters to current Resend metadata. Derive visible status from Resend's `last_event` and use `created_at` as the sent date. The sent-email list does not represent queued emails, so do not offer a Queued filter.
+- The existing `outbound_email_logs` and `resend_webhook_events` tables, send listener, backfill command, and signed webhook may remain for local audit/reconciliation. They are not required by this page and do not populate its live view.
+- Do not return message bodies, attachments, QR data, registration codes, raw webhook payloads, or provider secrets.
 
 ## Status and consistency rules
 
-- `queued` is created when Laravel accepts the local queue/send operation.
-- `sent` means Resend accepted the message for processing.
-- Verified webhooks advance the current status and add a minimal event record. Duplicate webhook deliveries are harmless. Compare each event's provider timestamp with the row's last-event timestamp and ignore older status updates that arrive after newer events.
-- A repeated backfill is safe: it updates matching provider records instead of creating duplicates.
-- If a webhook arrives before a locally recorded message has its Resend ID attached, retain the verified event receipt keyed by Resend email ID without creating an email-log row. When a matching locally tracked or backfilled Hype Event Hub row appears, attach and replay its pending events in timestamp order. Unmatched provider events stay out of the Hype Event Hub log.
+- The table reflects Resend's latest `last_event` each time the live list endpoint is requested; the page does not wait for database import or webhook processing.
+- The page refreshes every 15 seconds while open and revalidates on focus/reconnect.
+- Use Resend cursor pages for navigation. If the per-request scan cap is reached while filters are active, continue from the returned cursor.
 - Keep status timestamps in UTC and format them in the dashboard's local display timezone.
 
 ## Security and privacy
 
 - Admin authentication and role checks apply to both page data and export/debug paths; this feature does not add a public listing endpoint.
-- Verify Resend signatures before trusting webhook content. The webhook endpoint is exempt from browser CSRF because it uses provider signature verification, not a user session.
+- If the optional webhook is enabled, verify Resend signatures before trusting webhook content. The webhook endpoint is exempt from browser CSRF because it uses provider signature verification, not a user session.
 - Never expose `RESEND_API_KEY` or `RESEND_WEBHOOK_SECRET` to Next.js client code.
-- Restrict backfill to known app sender/subject patterns. Do not pull all account messages into Hype Event Hub.
+- Restrict the live list to known app sender/subject patterns. Do not expose all account messages in Hype Event Hub.
 - Keep recipient email because it is required for search and support, but do not save email content, QR material, registration codes, attachment bytes, or unfiltered provider payloads.
 
 ## Rollout
 
-1. Add schema, local mail tracking, Admin listing API, and the email-log page.
-2. Configure the Resend webhook to the production API endpoint and subscribe to the supported email lifecycle events. Add the webhook signing secret to the API environment, then clear Laravel's cached config during deployment.
-3. Run the idempotent backfill command to import the historical messages Resend still exposes.
-4. Confirm new sends appear as queued/sent and webhooks advance delivery status. Check that filters stay app-only and that the Resend key is never present in browser requests.
+1. Set `RESEND_API_KEY`, `MAIL_MAILER=resend`, and the verified `MAIL_FROM_ADDRESS` in the deployed Laravel API environment.
+2. Deploy the Admin API proxy and Email Logs page; clear Laravel's config cache after changing environment values.
+3. Open Email Logs as an Admin and confirm it fetches live Resend data, applies app-only filters, and advances through provider cursors.
+4. Configure the signed webhook only if local audit-table reconciliation is also wanted. No backfill command is needed to display the live page.
 
 ## Acceptance criteria
 
 1. Admins can open Email Logs from the sidebar; Scanner users cannot see or access it.
 2. Admins can search recipient email and filter by date and status, with Last 15 days and All Statuses as the defaults.
 3. The table is paginated, newest activity first, and remains usable on narrow screens.
-4. Existing and new Hype Event Hub registration QR, invitation, and account emails appear, while unrelated Resend-account emails do not. Historical import uses strict sender and known-subject matching; if that identity is ambiguous because another app shares both, ambiguous history is skipped. New Laravel Resend messages are scoped by their provider IDs and local send event.
-5. Resend API backfill is cursor-paginated and idempotent.
-6. Verified webhook events update the corresponding email row, duplicate events do not create duplicate history, and older events cannot overwrite a newer status.
-7. Queue dispatch, synchronous send, and exhausted worker failures appear as Failed; successful API acceptance appears as Sent until a later provider event updates it.
-8. Recipient, subject/type, status, and timestamps are available; message bodies, QR content, registration codes, and attachments are not stored or returned.
-9. Resend credentials remain server-only.
+4. Hype Event Hub registration QR, invitation, and account emails appear from the live Resend list, while unrelated Resend-account emails do not.
+5. Recipient, date, and status filters work across Resend cursor pages; pagination does not claim a total count Resend does not provide.
+6. The page refreshes to show provider status changes without running a backfill command.
+7. Recipient, subject/type, status, and timestamps are available; message bodies, QR content, registration codes, and attachments are not returned.
+8. Resend credentials remain server-only.
 
 ## References
 
