@@ -17,6 +17,8 @@ class AdminEmailLogController extends Controller
 
     private const MAX_SCANNED_PER_REQUEST = 1000;
 
+    private const MAX_SCANNED_PER_SEARCH = 10000;
+
     public function index(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -36,6 +38,9 @@ class AdminEmailLogController extends Controller
         }
 
         $search = Str::lower(trim((string) ($validated['search'] ?? '')));
+        // A recipient search may need to pass many unrelated account emails before
+        // reaching older matching Hype Event Hub messages.
+        $scanLimit = $search === '' ? self::MAX_SCANNED_PER_REQUEST : self::MAX_SCANNED_PER_SEARCH;
         $statusFilter = $validated['status'] ?? 'all';
         $period = $validated['period'] ?? '15d';
         $cutoff = $period === 'all' ? null : now()->subDays((int) rtrim($period, 'd'))->startOfDay();
@@ -51,8 +56,8 @@ class AdminEmailLogController extends Controller
             $scanned = 0;
             $results = [];
 
-            while ($providerHasMore && ! $reachedDateBoundary && $scanned < self::MAX_SCANNED_PER_REQUEST) {
-                $options = ['limit' => min(100, self::MAX_SCANNED_PER_REQUEST - $scanned)];
+            while ($providerHasMore && ! $reachedDateBoundary && $scanned < $scanLimit) {
+                $options = ['limit' => min(100, $scanLimit - $scanned)];
                 if ($scanCursor) {
                     $options['after'] = $scanCursor;
                 }
@@ -142,7 +147,7 @@ class AdminEmailLogController extends Controller
                 }
             }
 
-            $scanLimitReached = $scanned >= self::MAX_SCANNED_PER_REQUEST && $providerHasMore && ! $hasMoreMatches;
+            $scanLimitReached = $scanned >= $scanLimit && $providerHasMore && ! $hasMoreMatches;
             $hasMore = $hasMoreMatches || $scanLimitReached || ($providerHasMore && ! $reachedDateBoundary);
             $nextCursor = $hasMoreMatches
                 ? $lastReturnedCursor
@@ -153,6 +158,8 @@ class AdminEmailLogController extends Controller
                 'meta' => [
                     'next_cursor' => $nextCursor,
                     'has_more' => $hasMore,
+                    'scan_limit_reached' => $scanLimitReached,
+                    'scanned' => $scanned,
                     'source' => 'resend',
                     'checked_at' => now()->toISOString(),
                 ],
