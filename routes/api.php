@@ -4,6 +4,7 @@ use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\AttendeeDuplicateController;
 use App\Http\Controllers\AttendanceShareController;
 use App\Http\Controllers\EventController;
+use App\Http\Controllers\EventRegistrationEmailController;
 use App\Http\Controllers\EventRegistrationImportController;
 use App\Http\Controllers\EventSeatingController;
 use App\Http\Controllers\NominationController;
@@ -142,6 +143,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::patch('/events/{event:slug}/registrations/{registrationId}/seat', [EventSeatingController::class, 'assign']);
         Route::delete('/events/{event:slug}/registrations/{registrationId}/seat', [EventSeatingController::class, 'unassign']);
         Route::patch('/events/{event:slug}/registrations/{registrationId}/answers', [EventController::class, 'updateRegistrationAnswers']);
+        Route::post('/events/{event:slug}/registrations/{registrationId}/resend-confirmation', [EventRegistrationEmailController::class, 'resendConfirmation'])->whereNumber('registrationId');
         Route::get('/events/{event:slug}/registrations/export', [EventController::class, 'registrationExport']);
         Route::get('/events/{event:slug}/attendance-share-link', [AttendanceShareController::class, 'status']);
         Route::post('/events/{event:slug}/attendance-share-link', [AttendanceShareController::class, 'create']);
