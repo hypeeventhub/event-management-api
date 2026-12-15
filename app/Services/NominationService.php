@@ -217,9 +217,9 @@ class NominationService
             abort_if($ranked->count() < 2, 409, 'At least two unique nominees are required to create a voting draft.');
         }
 
-        $cutoff = $ranked[min($round->top_n, $ranked->count()) - 1]->votes_count;
-
-        return $ranked->where('votes_count', '>=', $cutoff)->values();
+        // Advance at most Top N. Vote-count ties are resolved consistently by
+        // nomination display order, then contestant ID (the query ordering above).
+        return $ranked->take((int) $round->top_n)->values();
     }
 
     private function closeRound(Event $event, VotingSubject $round, Collection $finalists, string $ballotStatus): void
